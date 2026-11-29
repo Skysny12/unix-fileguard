@@ -73,7 +73,9 @@ int read_file(const char *filename, char *buffer, size_t size) {
  * 파일 잠금 획득 후 기존 내용을 자동 백업하고,
  * 새로운 내용으로 수정한 다음 잠금을 해제한다.
  */
-int update_file(const char *filename, const char *content) {
+int update_file(const char *filename,
+                const char *content,
+                pid_t client_pid) {
     if (filename == NULL || content == NULL)
         return -1;
 
@@ -91,8 +93,14 @@ int update_file(const char *filename, const char *content) {
         return -1;
     }
 
+    // 동시 수정 충돌 방지 테스트용
+    printf("[잠금 테스트] PID %ld: 20초 동안 파일 잠금 유지\n",
+       	(long)getpid());
+    fflush(stdout);
+    sleep(20);
+
     // 파일 수정 전 기존 내용 자동 백업
-    if (backup_file(fd, filename) == -1) {
+    if (backup_file(fd, filename, client_pid, "UPDATE") == -1) {
         unlock_file(fd);
         close(fd);
         return -1;
