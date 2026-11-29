@@ -8,10 +8,12 @@
 #include <errno.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include "history.h"
 
 #include "common.h"
 #include "ipc.h"
 #include "file_manager.h"
+#include "file_lock.h"
 /*
  * UNIX 기반 파일 충돌 방지 및 변경 이력 관리 시스템
  *
@@ -158,6 +160,98 @@ static void process_request(const Request *req, Response *res) {
             }
             break;
         }
+	
+	case FILE_MODIFY:
+    		// 팀원 B가 구현한 파일 수정 함수 호출
+		// 내부에서 파일 잠금 → 자동 백업 → 수정 → 잠금 해제 수행
+		if (update_file(req->filename, req->content,req->client_pid) == 0) {
+        		res->status = 0;
+        		snprintf(res->message, sizeof(res->message),
+                 		"파일 수정 성공: %s", req->filename);
+    		} else {
+        		res->status = -1;
+        		snprintf(res->message, sizeof(res->message),
+                 		"파일 수정 실패: %s", req->filename);
+    		}
+    		break;
+	
+	case FILE_RESTORE:
+    	/*
+     	* 이전 버전 복구 기능
+     	* 클라이언트가 전달한 버전 번호를 이용하여
+     	* 팀원 B가 구현한 restore_file()을 호출한다.
+     	* 함수 내부에서 파일 잠금, 현재 내용 백업,
+     	* 이전 버전 복구 및 로그 기록을 수행한다.
+     	*/
+    		if (restore_file(req->filename, req->version,req->client_pid) == 0) {
+        		res->status = 0;
+       			snprintf(res->message, sizeof(res->message),
+                 		"파일 복구 성공: %s (버전 %d)",
+                 		req->filename, req->version);
+    		} else {
+        		res->status = -1;
+        		snprintf(res->message, sizeof(res->message),
+                 		"파일 복구 실패: %s (버전 %d)",
+                 		req->filename, req->version);
+    		}
+    		break;
+
+	
+	case FILE_HISTORY: {
+    	/*
+     	* 파일 변경 이력 조회
+     	* 팀원 B의 list_history()를 호출하여
+     	* 버전 목록을 클라이언트 응답에 저장한다.
+     	*/
+    		int count = list_history(req->filename,
+                             		res->message,
+                             		sizeof(res->message));
+
+    		if (count >= 0) {
+        		res->status = 0;
+    		} else {
+        		res->status = -1;
+        		snprintf(res->message, sizeof(res->message),
+                 		"변경 이력 조회 실패: %s", req->filename);
+    		}
+    		break;
+	}
+	
+	case FILE_LOCK_STATUS: {
+    	/*
+     	* 파일 잠금 상태 조회
+     	* 팀원 B의 파일 잠금 모듈을 이용해
+     	* 다른 프로세스가 파일을 잠갔는지 확인한다.
+     	*/
+    		pid_t holder_pid = 0;
+
+    		int result = check_file_lock(req->filename, &holder_pid);
+
+    		if (result == 0) {
+        	// 충돌하는 파일 잠금이 없음
+        		res->status = 0;
+        		snprintf(res->message, sizeof(res->message),
+                 		"파일 잠금 없음: %s",
+                 		req->filename);
+
+    			} else if (result == 1) {
+        		// 다른 프로세스가 파일을 잠근 상태
+        			res->status = 0;
+        			snprintf(res->message, sizeof(res->message),
+                 			"파일 잠금 중: %s (PID: %ld)",
+                 			req->filename, (long)holder_pid);
+
+    			} else {
+        		// 파일 열기 또는 잠금 조회 실패
+       				res->status = -1;
+				snprintf(res->message, sizeof(res->message),
+                 			"파일 잠금 상태 조회 실패: %s",
+                 			req->filename);
+    			}
+
+    			break;
+	}
+
 
         default:
             snprintf(res->message, sizeof(res->message),
